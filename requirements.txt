@@ -1,0 +1,5 @@
+streamlit>=1.50
+pandas>=2.0
+plotly>=5.19
+
+# The database is SQLite, which is already built into Python - nothing to install.
