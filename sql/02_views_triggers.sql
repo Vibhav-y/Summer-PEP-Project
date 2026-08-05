@@ -67,7 +67,7 @@ GROUP BY g.blood_group, c.component;
 
 -- VIEW 3 --------------------------------------------------------------
 -- Bags that will go out of date within the next 7 days.
--- Notice a view can be built on top of another view.
+-- A view can be built on top of another view.
 -- ---------------------------------------------------------------------
 DROP VIEW IF EXISTS v_expiring_soon;
 CREATE VIEW v_expiring_soon AS
@@ -213,7 +213,7 @@ GROUP BY g.blood_group;
 
 -- VIEW 10 -------------------------------------------------------------
 -- Supply next to demand. Built by joining views 8 and 9 together,
--- which is much easier to read than writing it all in one query.
+-- which is easier to read than writing it all in one query.
 -- ---------------------------------------------------------------------
 DROP VIEW IF EXISTS v_supply_vs_demand;
 CREATE VIEW v_supply_vs_demand AS
@@ -266,7 +266,7 @@ END;
 
 
 -- TRIGGER 3 -----------------------------------------------------------
--- THE MOST IMPORTANT ONE.
+-- The compatibility check.
 -- Before a bag is handed over, look up the patient's blood group and
 -- check the (patient, donor, component) row exists in `compatibility`.
 -- If it does not, the transfusion is unsafe and the INSERT is cancelled.

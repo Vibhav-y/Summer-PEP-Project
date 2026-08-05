@@ -516,6 +516,13 @@ def create_views_and_triggers():
 #  The main program
 # =====================================================================
 def main():
+    """Build the whole database. Gives back True if it worked.
+
+    app.py calls this too, so that the dashboard can build the database
+    by itself the first time it is opened (for example when the project
+    is deployed to Streamlit Community Cloud, where nobody can run this
+    script by hand).
+    """
     print("")
     print("=== Building the blood bank database ===")
     print("")
@@ -539,13 +546,14 @@ def main():
         print("")
         print("Something went wrong:")
         print("  " + str(error))
-        return
+        return False
 
     in_stock = db.one_value("SELECT COUNT(*) FROM v_available_units")
     print("")
     print("Done. blood_bank.db is ready, with " + str(in_stock) + " bags in stock.")
     print("Now start the dashboard with:   streamlit run app.py")
     print("")
+    return True
 
 
 # This line means the code above only runs when you type

@@ -12,10 +12,10 @@ This module is written in a FUNCTIONAL style:
   * functions are even stored in a dictionary (CHECK_FOR_COMPONENT near
     the bottom) and picked out at the moment they are needed
 
-Because the functions are pure they are very easy to test: you can call
-them straight from a Python prompt without a database or a screen.
+Because the functions are pure they are easy to test: you can call them
+straight from a Python prompt without a database or a screen.
 
-THE SCIENCE
+The science behind the rules
     A red blood cell carries markers called ANTIGENS: A, B and Rh.
     Your plasma already contains ANTIBODIES against every antigen you
     do NOT have. If a bag carries an antigen you do not have, your

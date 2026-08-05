@@ -5,8 +5,8 @@ Small helpers for working with the tables of data that come back from
 the database.
 
 These are HIGHER ORDER FUNCTIONS: functions that take another function
-as one of their arguments. That is the main idea of functional
-programming, and it saves writing the same for-loop over and over.
+as one of their arguments. That is one of the main ideas of functional
+programming, and it avoids writing the same for-loop over and over.
 
 For example, instead of writing this in app.py:
 
@@ -20,9 +20,9 @@ you write one line, and pass in the function that does the work:
     table = tables.label_column(table, "urgency", "Urgency",
                                 lambda value: ICONS[value] + " " + value)
 
-Every function here makes a COPY and gives the copy back. None of them
-change the table you passed in, which is the other big idea of
-functional programming - nothing is modified behind your back.
+Every function here makes a copy and gives the copy back. None of them
+change the table you passed in, so nothing is modified behind your
+back.
 """
 
 from functools import reduce

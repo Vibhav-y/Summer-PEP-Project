@@ -143,6 +143,16 @@ PAGE_STYLE = """
   }
   .panel-head p { color: #898781; font-size: .8rem; margin: .15rem 0 0 0; }
 
+  /* ---------- a paragraph written inside a panel ---------- */
+  .panel-text {
+      color: #c3c2b7; font-size: .9rem; line-height: 1.62;
+      margin: .55rem 0 .15rem 0;
+  }
+  .panel-text code {
+      color: #6da7ec; background: rgba(57,135,229,.10);
+      padding: .05rem .3rem; border-radius: 4px;
+  }
+
   /* ---------- a note with a blue bar down the left ---------- */
   .note-box {
       border-left: 3px solid #3987e5; background: #1a1a19;
@@ -216,8 +226,12 @@ PAGE_STYLE = """
   div[data-testid="stDataFrame"] { border-radius: 10px; overflow: hidden; }
 
   /* ---------- tabs ---------- */
-  button[data-baseweb="tab"] { font-size: .9rem; }
+  button[data-baseweb="tab"] {
+      font-size: .92rem; padding: .35rem .1rem;
+  }
+  button[data-baseweb="tab"] p { font-weight: 550; }
   div[data-baseweb="tab-border"] { background: #2c2c2a; }
+  div[data-baseweb="tab-highlight"] { background: #3987e5; }
 
   /* ---------- buttons and inputs ---------- */
   .stButton > button { border-radius: 8px; font-weight: 550; }

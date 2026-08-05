@@ -16,15 +16,17 @@ called straight from the module:
 
     bank.stock_by_group()
 
-Notice there are no loops building lists in this file. Wherever a
-column has to be worked out, a function is passed to one of the helpers
-in blood_bank/tables.py instead.
+There are no loops building lists in this file. Wherever a column has
+to be worked out, a function is passed to one of the helpers in
+blood_bank/tables.py instead.
 """
 
 import datetime
 
 import pandas as pd
 import streamlit as st
+
+import setup_database
 
 from blood_bank import bank, charts, colours, diagrams, rules, tables
 from blood_bank import database as db
@@ -369,7 +371,7 @@ def matching_page():
 
             shown = tables.label_column(
                 matching, "exact_match", "Match",
-                lambda flag: "★ exact" if flag == 1 else "compatible")
+                lambda flag: "exact" if flag == 1 else "compatible")
 
             shown = shown.rename(columns={"unit_code": "Unit code",
                                           "blood_group": "Group",
@@ -869,272 +871,359 @@ def analytics_page():
 # =====================================================================
 #  PAGE 7 - HOW IT WORKS
 # =====================================================================
+#  This page explains the project to somebody who has never seen it.
+#  It is split into four tabs so that no single part is too long:
+#     1. The idea      what the system is for and how blood moves
+#     2. The rules     the transfusion rules and the medical limits
+#     3. The database  the tables, the views and the triggers
+#     4. The code      how the program is written
+# =====================================================================
 def how_it_works_page():
     page_title("How it works", "The design of the project, explained")
 
     counts = bank.table_row_counts()
     number_of_rules = int(counts[counts["Table"] == "compatibility"]["Rows"].iloc[0])
+    number_of_views = len(bank.list_sql_objects("view"))
+    number_of_triggers = len(bank.list_sql_objects("trigger"))
 
-    st.markdown('<div class="card"><h3>What this project is</h3>'
-                '<p>A hospital blood bank has to answer one question safely, hundreds '
-                'of times a week: <b>which bags on the shelf can this patient actually '
-                'receive?</b> Getting it wrong can kill the patient. This system keeps '
-                'the donors, the bags and the ward requests in a SQL database, and lets '
-                'the database itself enforce the transfusion rules, so an unsafe issue '
-                'is impossible rather than just discouraged.</p></div>',
-                unsafe_allow_html=True)
+    column1, column2, column3, column4 = st.columns(4)
+    with column1:
+        kpi_box("Tables", len(counts), "in blood_bank.db")
+    with column2:
+        kpi_box("Views", number_of_views, "saved SELECT statements")
+    with column3:
+        kpi_box("Triggers", number_of_triggers, "the safety rules", "good")
+    with column4:
+        kpi_box("Safety rules", number_of_rules, "safe combinations stored")
 
-    # ---- 1. the journey ----------------------------------------------
-    st.markdown("### 1. The journey of one bag of blood")
-    st.markdown(diagrams.journey_diagram(), unsafe_allow_html=True)
-    st.caption("Every page of this dashboard is one step of that journey.")
+    st.write("")
 
-    # ---- 2. the rule --------------------------------------------------
-    st.markdown("### 2. The compatibility rule")
-    left, right = st.columns([1.15, 1])
+    tab1, tab2, tab3, tab4 = st.tabs(["The idea", "The rules", "The database",
+                                      "The code"])
+
+    with tab1:
+        how_it_works_idea()
+    with tab2:
+        how_it_works_rules()
+    with tab3:
+        how_it_works_database(counts)
+    with tab4:
+        how_it_works_code()
+
+
+def how_it_works_idea():
+    """Tab 1: what the project is for, and the journey of one bag."""
+    with st.container(border=True):
+        panel_title("What this project is")
+        st.markdown('<p class="panel-text">A hospital blood bank has to answer one '
+                    'question safely, hundreds of times a week: <b>which bags on the '
+                    'shelf can this patient actually receive?</b> Getting it wrong can '
+                    'kill the patient. This system keeps the donors, the bags and the '
+                    'ward requests in a SQL database, and lets the database itself '
+                    'enforce the transfusion rules, so an unsafe issue is impossible '
+                    'rather than just discouraged.</p>', unsafe_allow_html=True)
+
+    with st.container(border=True):
+        panel_title("The journey of one bag of blood",
+                    "Every page of this dashboard is one step of this journey")
+        st.markdown(diagrams.journey_diagram(), unsafe_allow_html=True)
+
+    left, right = st.columns(2)
 
     with left:
-        st.markdown('<div class="card"><h3>Antigens decide everything</h3>'
-                    '<p>A red blood cell carries markers called <b>antigens</b>: A, B '
-                    'and Rh. Your plasma already contains antibodies against every '
-                    'antigen you do <i>not</i> have. If a bag carries an antigen you '
-                    'lack, your antibodies attack it. So red cells are safe only '
-                    'when:</p></div>', unsafe_allow_html=True)
-
-        st.latex(r"\text{antigens(donor)} \subseteq \text{antigens(patient)}")
-
-        st.markdown('<div class="note-box">That one line makes the whole chart. '
-                    '<b>O-</b> has no antigens at all, so it can go to anybody. '
-                    '<b>AB+</b> has every antigen, so it can receive from anybody.'
-                    '<br><br><b>Plasma is the other way round</b>, because plasma '
-                    'carries the antibodies instead of the antigens, so AB is the '
-                    'universal <i>plasma</i> donor and Rh does not matter. '
-                    '<b>Whole blood</b> has both, so it must be an exact match.'
-                    '<br><br><code>blood_bank/rules.py</code> works out all '
-                    + str(number_of_rules) + ' safe combinations, and '
-                    '<code>setup_database.py</code> saves them in the '
-                    '<code>compatibility</code> table, so the matching itself is done '
-                    'by SQL.</div>', unsafe_allow_html=True)
+        with st.container(border=True):
+            panel_title("How a bag is chosen: FEFO",
+                        "First Expiry, First Out")
+            st.markdown('<p class="panel-text">When several bags are compatible, the '
+                        'system offers the one that expires soonest, not the newest '
+                        'one. Blood is donated and it goes off, so using the oldest '
+                        'safe bag first is what keeps wastage down.</p>'
+                        '<p class="panel-text">Bags of the exact blood group are still '
+                        'preferred, so rare groups like O- are not used up on patients '
+                        'who could take a common group instead.</p>',
+                        unsafe_allow_html=True)
 
     with right:
-        def antigen_row(group):
-            """One row of the table, worked out by the pure functions."""
-            antigen_list = rules.antigens_of(group)
-            return {"Blood group": group,
-                    "Antigens": ", ".join(antigen_list) if antigen_list else "none",
-                    "Can receive from": len(rules.donors_for(group, "Red Cells")),
-                    "Can donate to": len(rules.patients_for(group, "Red Cells"))}
+        with st.container(border=True):
+            panel_title("Where each page fits",
+                        "The seven pages follow the same journey")
+            st.dataframe(pd.DataFrame([
+                {"Page": "Overview", "Answers": "How are we doing today?"},
+                {"Page": "Inventory", "Answers": "What is on the shelves?"},
+                {"Page": "Compatibility & Matching",
+                 "Answers": "What can this patient have?"},
+                {"Page": "Requests", "Answers": "Who is waiting?"},
+                {"Page": "Donors", "Answers": "Who can we call in?"},
+                {"Page": "Analytics", "Answers": "Are we keeping up?"},
+            ]), width="stretch", hide_index=True, height=250)
 
-        antigen_rows = [antigen_row(group) for group in rules.BLOOD_GROUPS]
 
-        st.dataframe(pd.DataFrame(antigen_rows), width="stretch",
-                     hide_index=True, height=330)
-        st.caption("Red cells: O- can donate to all 8 groups but receive from only 1. "
-                   "AB+ is the exact opposite.")
-
-    # ---- 3. the database ---------------------------------------------
-    st.markdown("### 3. The database")
-    st.markdown(diagrams.tables_diagram(), unsafe_allow_html=True)
-    st.caption("The whole database is the single file blood_bank.db, which can also "
-               "be opened in any SQL browser.")
-
+def how_it_works_rules():
+    """Tab 2: the transfusion rule and the medical limits."""
     left, right = st.columns([1.1, 1])
+
     with left:
-        st.markdown("**The 9 tables, with the number of rows in each right now**")
-        st.dataframe(counts, width="stretch", hide_index=True, height=350)
+        with st.container(border=True):
+            panel_title("Antigens decide everything")
+            st.markdown('<p class="panel-text">A red blood cell carries markers called '
+                        '<b>antigens</b>: A, B and Rh. Your plasma already contains '
+                        'antibodies against every antigen you do <i>not</i> have. If a '
+                        'bag carries an antigen you lack, your antibodies attack it. '
+                        'So red cells are safe only when:</p>',
+                        unsafe_allow_html=True)
+            st.latex(r"\text{antigens(donor)} \subseteq \text{antigens(patient)}")
+            st.markdown('<p class="panel-text">That one line makes the whole chart. '
+                        '<b>O-</b> has no antigens at all, so it can go to anybody. '
+                        '<b>AB+</b> has every antigen, so it can receive from '
+                        'anybody.</p>', unsafe_allow_html=True)
+
+        with st.container(border=True):
+            panel_title("The other three components",
+                        "The same idea, applied differently")
+            st.dataframe(pd.DataFrame([
+                {"Component": "Red Cells",
+                 "The rule": "donor antigens must all be on the patient"},
+                {"Component": "Platelets",
+                 "The rule": "the same as red cells"},
+                {"Component": "Plasma",
+                 "The rule": "the other way round, and Rh is ignored"},
+                {"Component": "Whole Blood",
+                 "The rule": "must be an exact blood group match"},
+            ]), width="stretch", hide_index=True)
+            st.caption("Plasma flips because it carries the antibodies instead of the "
+                       "antigens, so AB is the universal plasma donor.")
+
     with right:
-        st.markdown("**Look inside the database**")
-        kind = st.radio("What to look at", ["view", "trigger"], horizontal=True,
-                        label_visibility="collapsed")
+        with st.container(border=True):
+            panel_title("Every blood group, worked out by the code",
+                        "O- gives to all 8 groups but receives from 1, AB+ is the "
+                        "opposite")
 
-        objects = bank.list_sql_objects(kind)
-        names = list(objects["name"])
-        chosen = st.selectbox("There are " + str(len(names)) + " " + kind + "s", names)
+            def antigen_row(group):
+                """One row of the table, worked out by the pure functions."""
+                antigen_list = rules.antigens_of(group)
+                return {"Group": group,
+                        "Antigens": ", ".join(antigen_list) if antigen_list else "none",
+                        "Receives from": len(rules.donors_for(group, "Red Cells")),
+                        "Donates to": len(rules.patients_for(group, "Red Cells"))}
 
-        if chosen:
-            st.code(bank.get_sql_of(chosen), language="sql")
-        st.caption("This SQL is read out of the database file itself, not from a "
-                   "text file.")
+            antigen_rows = [antigen_row(group) for group in rules.BLOOD_GROUPS]
+            st.dataframe(pd.DataFrame(antigen_rows), width="stretch",
+                         hide_index=True, height=330,
+                         column_config={
+                             "Group": st.column_config.TextColumn(width="small"),
+                             "Receives from": st.column_config.NumberColumn(
+                                 width="small"),
+                             "Donates to": st.column_config.NumberColumn(width="small"),
+                         })
 
-    # ---- 4. the safety rules -----------------------------------------
-    st.markdown("### 4. What the database refuses to do")
+        with st.container(border=True):
+            panel_title("Where the rules live",
+                        "Written once in Python, then stored in SQL")
+            st.markdown('<p class="panel-text"><code>blood_bank/rules.py</code> works '
+                        'out all the safe combinations, and '
+                        '<code>setup_database.py</code> saves them in the '
+                        '<code>compatibility</code> table. The matching itself is then '
+                        'done by SQL, and a trigger checks the same table again before '
+                        'any bag is handed over.</p>', unsafe_allow_html=True)
 
-    safety_rules = [
-        {"Rule": "A bag can only ever be issued once",
-         "Enforced by": "UNIQUE key on issued_units.unit_id",
-         "Why it matters": "Two wards can never be given the same bag by mistake."},
-        {"Rule": "An expired bag can never be issued",
-         "Enforced by": "trigger trg_check_unit_before_issue",
-         "Why it matters": "Platelets last 5 days, so an old bag is refused even if "
-                           "a nurse picks it."},
-        {"Rule": "An incompatible bag can never be issued",
-         "Enforced by": "trigger trg_check_compatibility_before_issue",
-         "Why it matters": "The INSERT is cancelled by SQL, so even a bug in the "
-                           "Python could not cause an unsafe transfusion."},
-        {"Rule": "A donation always updates the donor",
-         "Enforced by": "trigger trg_donation_added",
-         "Why it matters": "The donation count and last donation date can never go "
-                           "out of step."},
-        {"Rule": "Issuing a bag updates the bag and the request",
-         "Enforced by": "trigger trg_after_unit_issued",
-         "Why it matters": "The bag becomes Issued and the request becomes Fulfilled "
-                           "on its own."},
-    ]
-    st.dataframe(pd.DataFrame(safety_rules), width="stretch", hide_index=True)
+    st.write("")
+    left, right = st.columns(2)
+
+    with left:
+        with st.container(border=True):
+            panel_title("How long each component keeps",
+                        "This table is read from the components table in the database")
+            components = bank.component_information()
+            shown = components.rename(columns={"component": "Component",
+                                               "shelf_life_days": "Keeps",
+                                               "volume_ml": "ml",
+                                               "description": "What it is used for"})
+            st.dataframe(shown, width="stretch", hide_index=True,
+                         column_config={
+                             "Keeps": st.column_config.NumberColumn(format="%d days",
+                                                                    width="small"),
+                             "ml": st.column_config.NumberColumn(format="%d ml",
+                                                                 width="small"),
+                         })
+
+    with right:
+        with st.container(border=True):
+            panel_title("Who is allowed to donate",
+                        "Checked by the Donor class and by the view v_donor_status")
+            st.dataframe(pd.DataFrame([
+                {"Check": "Age", "Rule": "18 to 65 years old"},
+                {"Check": "Weight", "Rule": "at least 45 kg"},
+                {"Check": "Haemoglobin", "Rule": "at least 12.5 g/dL"},
+                {"Check": "Gap since last donation", "Rule": "at least 90 days"},
+                {"Check": "Status", "Rule": "marked active on the register"},
+            ]), width="stretch", hide_index=True)
+
+
+def how_it_works_database(counts):
+    """Tab 3: the tables, the views and the triggers."""
+    with st.container(border=True):
+        panel_title("The 9 tables and how they join together",
+                    "The whole database is the single file blood_bank.db, which can "
+                    "also be opened in any SQL browser")
+        st.markdown(diagrams.tables_diagram(), unsafe_allow_html=True)
+
+    left, right = st.columns([1, 1.1])
+
+    with left:
+        with st.container(border=True):
+            panel_title("What is in each table", "Row counts are live from the file")
+            st.dataframe(counts, width="stretch", hide_index=True, height=350,
+                         column_config={
+                             "Rows": st.column_config.NumberColumn(width="small"),
+                         })
+
+    with right:
+        with st.container(border=True):
+            panel_title("Look inside the database",
+                        "This SQL is read out of the database file itself, not from "
+                        "a text file")
+            kind = st.radio("What to look at", ["view", "trigger"], horizontal=True,
+                            label_visibility="collapsed")
+
+            objects = bank.list_sql_objects(kind)
+            names = list(objects["name"])
+            chosen = st.selectbox("There are " + str(len(names)) + " " + kind + "s",
+                                  names)
+
+            if chosen:
+                st.code(bank.get_sql_of(chosen), language="sql")
+
+    with st.container(border=True):
+        panel_title("What the database refuses to do",
+                    "These rules are in the database, so a bug in the Python cannot "
+                    "get around them")
+        st.dataframe(pd.DataFrame([
+            {"Rule": "A bag can only ever be issued once",
+             "Enforced by": "UNIQUE key on issued_units.unit_id",
+             "Why it matters": "Two wards can never be given the same bag by "
+                               "mistake."},
+            {"Rule": "An expired bag can never be issued",
+             "Enforced by": "trigger trg_check_unit_before_issue",
+             "Why it matters": "Platelets last 5 days, so an old bag is refused even "
+                               "if a nurse picks it."},
+            {"Rule": "An incompatible bag can never be issued",
+             "Enforced by": "trigger trg_check_compatibility_before_issue",
+             "Why it matters": "The INSERT is cancelled by SQL, so even a bug in the "
+                               "Python could not cause an unsafe transfusion."},
+            {"Rule": "A donation always updates the donor",
+             "Enforced by": "trigger trg_donation_added",
+             "Why it matters": "The donation count and last donation date can never "
+                               "go out of step."},
+            {"Rule": "Issuing a bag updates the bag and the request",
+             "Enforced by": "trigger trg_after_unit_issued",
+             "Why it matters": "The bag becomes Issued and the request becomes "
+                               "Fulfilled on its own."},
+        ]), width="stretch", hide_index=True)
 
     st.markdown('<div class="note-box"><b>Try it in the demo:</b> on the '
                 '<i>Compatibility &amp; Matching</i> page, issue a bag for a request '
                 'and watch the request turn into <i>Fulfilled</i> by itself. Then try '
-                'to issue the same bag again - the database refuses it and shows an '
+                'to issue the same bag again, and the database refuses it with an '
                 'error.</div>', unsafe_allow_html=True)
 
-    # ---- 5. the medical rules ----------------------------------------
-    st.markdown("### 5. The medical rules that are coded in")
-    left, right = st.columns(2)
 
-    with left:
-        st.markdown("**How long each component keeps**")
-        components = bank.component_information()
-        shown = components.rename(columns={"component": "Component",
-                                           "shelf_life_days": "Keeps for (days)",
-                                           "volume_ml": "ml per donation",
-                                           "description": "What it is used for"})
-        st.dataframe(shown, width="stretch", hide_index=True)
-        st.caption("This table comes from the components table, so the shelf life is "
-                   "written down in the database, not hidden in the code.")
-
-    with right:
-        st.markdown("**Who is allowed to donate**")
-        donor_rules = [
-            {"Check": "Age", "Rule": "18 to 65 years old"},
-            {"Check": "Weight", "Rule": "at least 45 kg"},
-            {"Check": "Haemoglobin", "Rule": "at least 12.5 g/dL"},
-            {"Check": "Gap since last donation", "Rule": "at least 90 days"},
-            {"Check": "Status", "Rule": "marked active on the register"},
-        ]
-        st.dataframe(pd.DataFrame(donor_rules), width="stretch", hide_index=True)
-        st.caption("These are checked in two places: the Donor class in models.py "
-                   "when you register somebody, and the view v_donor_status in SQL "
-                   "for the whole register at once.")
-
-    # ---- 6. FEFO ------------------------------------------------------
-    st.markdown("### 6. How a bag is chosen: FEFO")
-    st.markdown('<div class="card"><h3>First Expiry, First Out</h3>'
-                '<p>When several bags are compatible, the system offers the one that '
-                'expires soonest, not the newest one. Blood is donated and it goes '
-                'off, so using the oldest safe bag first is what keeps wastage down. '
-                'Bags of the exact blood group are still preferred, so rare groups '
-                'like O- are not used up on patients who could take a common group '
-                'instead.</p></div>', unsafe_allow_html=True)
-
-    # ---- 7. the code --------------------------------------------------
-    st.markdown("### 7. How the code is written")
-
-    st.markdown('<div class="card"><h3>Mostly functions, with one small '
-                'set of classes</h3>'
-                '<p>Almost the whole project is written as <b>functions</b>. A '
-                'function is given some data, works out an answer and gives it back, '
-                'without changing anything else. That makes each piece easy to test on '
-                'its own - you can open a Python prompt and call anything in '
-                '<code>rules.py</code> with no database and no screen.</p>'
-                '<p>The one place classes are used is <code>models.py</code>, because '
-                'a donor and a patient are real things whose details belong together, '
-                'and it is the clearest place to show inheritance.</p></div>',
-                unsafe_allow_html=True)
+def how_it_works_code():
+    """Tab 4: how the program itself is written."""
+    with st.container(border=True):
+        panel_title("Mostly functions, with one small set of classes")
+        st.markdown('<p class="panel-text">Almost the whole project is written as '
+                    '<b>functions</b>. A function is given some data, works out an '
+                    'answer and gives it back, without changing anything else. That '
+                    'makes each piece easy to test on its own: you can open a Python '
+                    'prompt and call anything in <code>rules.py</code> with no '
+                    'database and no screen.</p>'
+                    '<p class="panel-text">The one place classes are used is '
+                    '<code>models.py</code>, because a donor and a patient are real '
+                    'things whose details belong together, and it is the clearest '
+                    'place to show inheritance.</p>', unsafe_allow_html=True)
 
     left, right = st.columns(2)
 
     with left:
-        st.markdown("**The functional programming ideas used**")
-        functional_ideas = [
-            {"Idea": "Pure functions",
-             "Where": "rules.py",
-             "What it means": "same input always gives the same answer, and nothing "
-                              "outside is changed"},
-            {"Idea": "Functions stored as data",
-             "Where": "rules.CHECK_FOR_COMPONENT",
-             "What it means": "a dictionary holds the four safety checks, so "
-                              "is_compatible() has no if / elif chain"},
-            {"Idea": "Higher order functions",
-             "Where": "tables.py",
-             "What it means": "add_column and label_column take a function as an "
-                              "argument and run it for every row"},
-            {"Idea": "map, filter and reduce",
-             "Where": "tables.py, rules.py",
-             "What it means": "change every item, keep some items, or fold a list "
-                              "down to one value"},
-            {"Idea": "lambda",
-             "Where": "app.py",
-             "What it means": "a tiny function written on one line and passed "
-                              "straight into another function"},
-            {"Idea": "Comprehensions",
-             "Where": "everywhere",
-             "What it means": "build a list or a dictionary in one line instead of "
-                              "a for loop"},
-            {"Idea": "Nothing is modified",
-             "Where": "tables.py",
-             "What it means": "every helper makes a copy, so a table is never "
-                              "changed behind your back"},
-        ]
-        st.dataframe(pd.DataFrame(functional_ideas), width="stretch",
-                     hide_index=True, height=300)
+        with st.container(border=True):
+            panel_title("The functional programming ideas used")
+            st.dataframe(pd.DataFrame([
+                {"Idea": "Pure functions", "Where": "rules.py",
+                 "What it means": "same input always gives the same answer, and "
+                                  "nothing outside is changed"},
+                {"Idea": "Functions stored as data",
+                 "Where": "rules.CHECK_FOR_COMPONENT",
+                 "What it means": "a dictionary holds the four safety checks, so "
+                                  "is_compatible() has no if / elif chain"},
+                {"Idea": "Higher order functions", "Where": "tables.py",
+                 "What it means": "add_column and label_column take a function as an "
+                                  "argument and run it for every row"},
+                {"Idea": "map, filter and reduce", "Where": "tables.py, rules.py",
+                 "What it means": "change every item, keep some items, or fold a list "
+                                  "down to one value"},
+                {"Idea": "lambda", "Where": "app.py",
+                 "What it means": "a tiny function written on one line and passed "
+                                  "straight into another function"},
+                {"Idea": "Comprehensions", "Where": "everywhere",
+                 "What it means": "build a list or a dictionary in one line instead "
+                                  "of a for loop"},
+                {"Idea": "Nothing is modified", "Where": "tables.py",
+                 "What it means": "every helper makes a copy, so a table is never "
+                                  "changed behind your back"},
+            ]), width="stretch", hide_index=True, height=300)
 
     with right:
-        st.markdown("**The object oriented ideas used, all in models.py**")
-        oop_ideas = [
-            {"Idea": "Class",
-             "Where": "Person",
-             "What it means": "one place that describes what a person is"},
-            {"Idea": "Inheritance",
-             "Where": "Donor(Person), Patient(Person)",
-             "What it means": "both reuse Person instead of repeating the name, "
-                              "gender and blood group"},
-            {"Idea": "super()",
-             "Where": "Donor.__init__",
-             "What it means": "calls Person's setup first, then adds the extra "
-                              "donor details"},
-            {"Idea": "Overriding",
-             "Where": "__str__",
-             "What it means": "each class prints itself differently"},
-            {"Idea": "Encapsulation",
-             "Where": "donor.is_eligible()",
-             "What it means": "the object holds its own data and answers questions "
-                              "about itself"},
-        ]
-        st.dataframe(pd.DataFrame(oop_ideas), width="stretch",
-                     hide_index=True, height=300)
-        st.caption("Registering a donor makes a Donor object and asks the object "
-                   "itself whether that person is allowed to donate.")
+        with st.container(border=True):
+            panel_title("The object oriented ideas used",
+                        "All of them are in models.py")
+            st.dataframe(pd.DataFrame([
+                {"Idea": "Class", "Where": "Person",
+                 "What it means": "one place that describes what a person is"},
+                {"Idea": "Inheritance", "Where": "Donor(Person), Patient(Person)",
+                 "What it means": "both reuse Person instead of repeating the name, "
+                                  "gender and blood group"},
+                {"Idea": "super()", "Where": "Donor.__init__",
+                 "What it means": "calls Person's setup first, then adds the extra "
+                                  "donor details"},
+                {"Idea": "Overriding", "Where": "__str__",
+                 "What it means": "each class prints itself differently"},
+                {"Idea": "Encapsulation", "Where": "donor.is_eligible()",
+                 "What it means": "the object holds its own data and answers "
+                                  "questions about itself"},
+            ]), width="stretch", hide_index=True, height=300)
+            st.caption("Registering a donor makes a Donor object and asks the object "
+                       "itself whether that person is allowed to donate.")
 
-    st.markdown("**One job per file**")
-    code_files = [
-        {"File": "app.py", "Style": "functions",
-         "What it does": "the 7 pages you are clicking through"},
-        {"File": "blood_bank/rules.py", "Style": "functions",
-         "What it does": "the transfusion rules - all pure functions"},
-        {"File": "blood_bank/database.py", "Style": "functions",
-         "What it does": "the only file that opens SQLite"},
-        {"File": "blood_bank/bank.py", "Style": "functions",
-         "What it does": "every SQL query, grouped page by page"},
-        {"File": "blood_bank/tables.py", "Style": "functions",
-         "What it does": "higher order helpers for the tables of data"},
-        {"File": "blood_bank/charts.py", "Style": "functions",
-         "What it does": "the charts"},
-        {"File": "blood_bank/colours.py", "Style": "constants",
-         "What it does": "every colour, in one place"},
-        {"File": "blood_bank/diagrams.py", "Style": "functions",
-         "What it does": "the two drawings on this page"},
-        {"File": "blood_bank/models.py", "Style": "classes",
-         "What it does": "Person, Donor and Patient - the only classes"},
-        {"File": "sql/01_tables.sql", "Style": "SQL",
-         "What it does": "the 9 tables"},
-        {"File": "sql/02_views_triggers.sql", "Style": "SQL",
-         "What it does": "the 10 views and the 4 triggers"},
-        {"File": "setup_database.py", "Style": "functions",
-         "What it does": "builds the database and makes the sample data"},
-    ]
-    st.dataframe(pd.DataFrame(code_files), width="stretch", hide_index=True, height=460)
-    st.caption("Built with Python, Streamlit, plotly and SQLite.")
+    with st.container(border=True):
+        panel_title("One job per file", "Built with Python, Streamlit, plotly and "
+                                        "SQLite")
+        st.dataframe(pd.DataFrame([
+            {"File": "app.py", "Style": "functions",
+             "What it does": "the 7 pages you are clicking through"},
+            {"File": "blood_bank/rules.py", "Style": "functions",
+             "What it does": "the transfusion rules, all pure functions"},
+            {"File": "blood_bank/database.py", "Style": "functions",
+             "What it does": "the only file that opens SQLite"},
+            {"File": "blood_bank/bank.py", "Style": "functions",
+             "What it does": "every SQL query, grouped page by page"},
+            {"File": "blood_bank/tables.py", "Style": "functions",
+             "What it does": "higher order helpers for the tables of data"},
+            {"File": "blood_bank/charts.py", "Style": "functions",
+             "What it does": "the charts"},
+            {"File": "blood_bank/colours.py", "Style": "constants",
+             "What it does": "every colour, in one place"},
+            {"File": "blood_bank/diagrams.py", "Style": "functions",
+             "What it does": "the two drawings on this page"},
+            {"File": "blood_bank/models.py", "Style": "classes",
+             "What it does": "Person, Donor and Patient, the only classes"},
+            {"File": "sql/01_tables.sql", "Style": "SQL",
+             "What it does": "the 9 tables"},
+            {"File": "sql/02_views_triggers.sql", "Style": "SQL",
+             "What it does": "the 10 views and the 4 triggers"},
+            {"File": "setup_database.py", "Style": "functions",
+             "What it does": "builds the database and makes the sample data"},
+        ]), width="stretch", hide_index=True, height=460)
 
 
 # =====================================================================
@@ -1170,12 +1259,30 @@ def main():
                     + datetime.datetime.now().strftime("%d %b %Y, %H:%M")
                     + '</div>', unsafe_allow_html=True)
 
-    # If setup_database.py has not been run yet, say so and stop
+    # The first time the dashboard is opened there is no database file
+    # yet, so build it here. This is what makes the project work when it
+    # is deployed to Streamlit Community Cloud, where nobody can run
+    # setup_database.py by hand.
     if not db.database_exists():
-        st.error("The database has not been created yet.")
-        st.markdown("Run this in the project folder first:\n\n"
-                    "```bash\npython setup_database.py\n```")
-        return
+        st.info("Setting up the database for the first time. "
+                "This only happens once, and takes a few seconds.")
+
+        with st.spinner("Building blood_bank.db ..."):
+            try:
+                worked = setup_database.main()
+            except Exception as error:
+                # If two people open the link at the same moment they can
+                # both start building. Whoever finishes second lands here,
+                # and by then the database is usually already there.
+                print("Build failed: " + str(error))
+                worked = False
+
+        if not worked and not db.database_exists():
+            st.error("The database could not be built. Check that the sql "
+                     "folder was uploaded with the rest of the project.")
+            return
+
+        st.rerun()
 
     # Look up the function for the chosen page, and run it
     page_function = PAGES[chosen_page]
