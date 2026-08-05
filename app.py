@@ -28,7 +28,7 @@ import streamlit as st
 
 import setup_database
 
-from blood_bank import bank, charts, colours, diagrams, rules, tables
+from blood_bank import bank, charts, colours, diagrams, rules, tables, ui
 from blood_bank import database as db
 from blood_bank.database import DatabaseError
 from blood_bank.models import Donor, Patient
@@ -40,18 +40,26 @@ st.markdown(colours.PAGE_STYLE, unsafe_allow_html=True)
 
 TODAY = datetime.date.today()
 
-# Little icons used in the tables
+# Used in the drop down menus, where there is no room for a coloured pill
 URGENCY_ICONS = {"Emergency": "🔴", "Urgent": "🟠", "Routine": "🟢"}
-STATUS_ICONS = {"Available": "🟢", "Issued": "⚪", "Expired": "🔴", "Discarded": "⚫"}
 
 
 # =====================================================================
 #  SMALL HELPERS USED BY EVERY PAGE
 # =====================================================================
-def page_title(title, subtitle):
-    """The heading at the top of a page."""
-    st.markdown('<div class="page-title"><h1>' + title + '</h1><span>'
-                + subtitle + '</span></div>', unsafe_allow_html=True)
+def page_title(title, subtitle, chip=""):
+    """The heading at the top of a page.
+
+    `chip` is the small rounded label on the right hand side. Leave it
+    empty and no chip is drawn.
+    """
+    chip_html = ""
+    if chip != "":
+        chip_html = '<div class="page-chip"><span class="dot"></span>' + chip + '</div>'
+
+    st.markdown('<div class="page-head"><div><h1>' + title + '</h1><p>'
+                + subtitle + '</p></div>' + chip_html + '</div>',
+                unsafe_allow_html=True)
 
 
 def kpi_box(label, value, note="", tone=""):
@@ -77,6 +85,21 @@ def panel_title(title, subtitle=""):
 def section(title):
     """A heading used to break a long page into parts."""
     st.markdown('<h3 class="section">' + title + '</h3>', unsafe_allow_html=True)
+
+
+# Plotly puts a little toolbar of zoom buttons on every chart. Turning
+# it off keeps the charts looking like pictures rather than widgets.
+CHART_SETTINGS = {"displayModeBar": False}
+
+
+def chart(figure):
+    """Draw a chart, filling the width it is given."""
+    st.plotly_chart(figure, width="stretch", config=CHART_SETTINGS)
+
+
+def show_table(html):
+    """Put one of the HTML tables from ui.py on the screen."""
+    st.markdown(html, unsafe_allow_html=True)
 
 
 def blood_group_label(group):
@@ -119,9 +142,10 @@ def bag_menu_label(row):
 #  PAGE 1 - OVERVIEW
 # =====================================================================
 def overview_page():
-    page_title("Hospital Blood Bank", "Live status - " + TODAY.strftime("%d %B %Y"))
-
     numbers = bank.summary_numbers()
+
+    page_title("Hospital Blood Bank", TODAY.strftime("%A %d %B %Y"),
+               chip=str(numbers["units_in_stock"]) + " bags on the shelves")
 
     # the stripe on a box turns orange or red when something needs doing
     expiry_tone = "warn" if numbers["expiring_soon"] > 0 else ""
@@ -129,7 +153,7 @@ def overview_page():
 
     column1, column2, column3, column4, column5 = st.columns(5)
     with column1:
-        kpi_box("Units in stock", numbers["units_in_stock"], "ready to issue today")
+        kpi_box("Units in stock", numbers["units_in_stock"], "ready to issue")
     with column2:
         kpi_box("Expiring in 7 days", numbers["expiring_soon"], "use these first",
                 expiry_tone)
@@ -138,11 +162,11 @@ def overview_page():
                 str(numbers["emergency_requests"]) + " emergency", emergency_tone)
     with column4:
         kpi_box("Eligible donors", numbers["eligible_donors"],
-                "of " + str(numbers["active_donors"]) + " active donors", "good")
+                "of " + str(numbers["active_donors"]) + " active", "good")
     with column5:
         kpi_box("Collected / issued",
                 str(numbers["donations_30_days"]) + " / " + str(numbers["issued_30_days"]),
-                "in the last 30 days")
+                "last 30 days")
 
     section("Stock on the shelves")
 
@@ -150,8 +174,7 @@ def overview_page():
     with left:
         with st.container(border=True):
             panel_title("Stock by blood group", "Bags of every component together")
-            st.plotly_chart(charts.stock_bar_chart(bank.stock_by_group()),
-                            width="stretch")
+            chart(charts.stock_bar_chart(bank.stock_by_group()))
     with right:
         with st.container(border=True):
             panel_title("Stock by component", "What is inside the bags")
@@ -159,8 +182,7 @@ def overview_page():
             if len(component_stock) == 0:
                 st.info("There is no stock yet.")
             else:
-                st.plotly_chart(charts.component_pie_chart(component_stock),
-                                width="stretch")
+                chart(charts.component_pie_chart(component_stock))
 
     section("Blood coming in and going out")
 
@@ -168,9 +190,7 @@ def overview_page():
     with left:
         with st.container(border=True):
             panel_title("Collected and issued", "Every day for the last 30 days")
-            st.plotly_chart(
-                charts.collected_vs_issued_chart(bank.daily_collected_and_issued()),
-                width="stretch")
+            chart(charts.collected_vs_issued_chart(bank.daily_collected_and_issued()))
     with right:
         with st.container(border=True):
             panel_title("Expiring this week", "Bags that must be used or thrown away")
@@ -178,7 +198,7 @@ def overview_page():
             if len(expiring) == 0:
                 st.success("Nothing is expiring in the next 7 days.")
             else:
-                st.plotly_chart(charts.expiry_chart(expiring), width="stretch")
+                chart(charts.expiry_chart(expiring))
 
     # Which blood group and component combinations are running out?
     section("Stock alerts")
@@ -203,11 +223,11 @@ def overview_page():
             panel_title("Running low",
                         "Critical means 2 bags or fewer, low means 5 or fewer")
             alert_table = pd.DataFrame(alerts).sort_values("Units left")
-            st.dataframe(alert_table, width="stretch", hide_index=True, height=250,
-                         column_config={
-                             "": st.column_config.TextColumn("", width="small"),
-                             "Units left": st.column_config.NumberColumn(width="small"),
-                         })
+            show_table(ui.table(alert_table,
+                                columns=["Blood group", "Component", "Units left",
+                                         "Level"],
+                                group_columns=["Blood group"],
+                                badge_columns=["Level"], height=250))
 
 
 # =====================================================================
@@ -218,7 +238,7 @@ def inventory_page():
 
     with st.container(border=True):
         panel_title("Shelf map", "How many bags of each group and component")
-        st.plotly_chart(charts.stock_heatmap(bank.stock_table()), width="stretch")
+        chart(charts.stock_heatmap(bank.stock_table()))
 
     section("Search the shelves")
 
@@ -246,13 +266,9 @@ def inventory_page():
         st.info("No bags match those filters.")
         return
 
-    # Put a coloured dot in front of the status. label_column takes the
-    # little function below and runs it on every value in the column, so
-    # there is no loop to write here.
-    shown = tables.label_column(units, "status", "status",
-                                lambda value: STATUS_ICONS.get(value, "") + " " + value)
-
-    shown = shown.rename(columns={"unit_code": "Unit code", "blood_group": "Group",
+    # The status is drawn as a coloured pill by ui.table, so the column
+    # only needs its nicer name here.
+    shown = units.rename(columns={"unit_code": "Unit code", "blood_group": "Group",
                                   "component": "Component", "volume_ml": "Volume (ml)",
                                   "collected_on": "Collected", "expires_on": "Expires",
                                   "days_to_expiry": "Days left", "status": "Status",
@@ -262,19 +278,12 @@ def inventory_page():
     with st.container(border=True):
         panel_title("Bags on the shelves",
                     str(len(units)) + " bag(s) found, the ones expiring first at the top")
-        st.dataframe(
-            shown[["Unit code", "Group", "Component", "Volume (ml)", "Collected",
-                   "Expires", "Days left", "Status", "Location", "Donor"]],
-            width="stretch", hide_index=True, height=420,
-            column_config={
-                "Unit code": st.column_config.TextColumn(width="small"),
-                "Group": st.column_config.TextColumn(width="small"),
-                "Volume (ml)": st.column_config.NumberColumn(format="%d ml",
-                                                             width="small"),
-                "Days left": st.column_config.NumberColumn(
-                    help="How many days before the bag has to be thrown away",
-                    width="small"),
-            })
+        show_table(ui.table(shown,
+                            columns=["Unit code", "Group", "Component",
+                                     "Volume (ml)", "Collected", "Expires",
+                                     "Days left", "Status", "Location", "Donor"],
+                            group_columns=["Group"], badge_columns=["Status"],
+                            height=440))
 
 
 # =====================================================================
@@ -283,40 +292,48 @@ def inventory_page():
 def matching_page():
     page_title("Compatibility & Matching", "Find safe blood for a patient")
 
-    with st.container(border=True):
-        panel_title("Who needs blood?", "Choose the component, then the patient")
-        component = st.radio("Component needed", rules.COMPONENTS, horizontal=True)
+    # The two things the desk actually does sit side by side: choose the
+    # patient on the left, pick a bag and issue it on the right. The
+    # chart that explains the rule goes underneath, out of the way.
+    left, right = st.columns([1.05, 1.1])
 
-        how_to_choose = st.radio("Patient",
-                                 ["Pick an open request", "Type a blood group"],
-                                 horizontal=True, label_visibility="collapsed")
+    # ---- left: who needs blood --------------------------------------
+    with left:
+        with st.container(border=True):
+            panel_title("Who needs blood?", "Choose the component, then the patient")
+            component = st.radio("Component needed", rules.COMPONENTS,
+                                 horizontal=True)
 
-        patient_group = None
-        request_id = None
+            how_to_choose = st.radio("Patient",
+                                     ["Pick an open request", "Type a blood group"],
+                                     horizontal=True, label_visibility="collapsed")
 
-        if how_to_choose == "Pick an open request":
-            queue = bank.request_queue()
-            if len(queue) > 0:
-                queue = queue[queue["component"] == component]
+            patient_group = None
+            request_id = None
 
-            if len(queue) == 0:
-                st.info("There are no open requests for " + component
-                        + ". Choose 'Type a blood group' to check by hand.")
+            if how_to_choose == "Pick an open request":
+                queue = bank.request_queue()
+                if len(queue) > 0:
+                    queue = queue[queue["component"] == component]
+
+                if len(queue) == 0:
+                    st.info("There are no open requests for " + component
+                            + ". Choose 'Type a blood group' to check by hand.")
+                else:
+                    # Build a menu of the open requests with a dictionary
+                    # comprehension: the label is the key, and what we
+                    # need to remember about that request is the value.
+                    choices = {request_menu_label(row): (int(row["request_id"]),
+                                                         row["blood_group"])
+                               for row in tables.as_rows(queue)}
+
+                    chosen = st.selectbox("Open requests (most urgent first)",
+                                          list(choices))
+                    request_id = choices[chosen][0]
+                    patient_group = choices[chosen][1]
             else:
-                # Build a menu of the open requests with a dictionary
-                # comprehension: the label is the key, and what we need
-                # to remember about that request is the value.
-                choices = {request_menu_label(row): (int(row["request_id"]),
-                                                     row["blood_group"])
-                           for row in tables.as_rows(queue)}
-
-                chosen = st.selectbox("Open requests (most urgent first)",
-                                      list(choices))
-                request_id = choices[chosen][0]
-                patient_group = choices[chosen][1]
-        else:
-            patient_group = st.selectbox("Patient blood group", rules.BLOOD_GROUPS,
-                                         index=1)
+                patient_group = st.selectbox("Patient blood group",
+                                             rules.BLOOD_GROUPS, index=1)
 
     if patient_group is None:
         return
@@ -325,101 +342,110 @@ def matching_page():
     # the same method the Donor class inherits from Person.
     patient = Patient("This patient", "Other", patient_group, 0, "-")
     safe_groups = patient.can_receive_from(component)
+    matching = bank.find_matching_units(patient_group, component)
 
-    # the safe blood groups, drawn as coloured chips
-    badges = "".join([blood_group_label(group) for group in safe_groups])
-
-    st.markdown('<div class="card"><h3>A ' + patient_group + ' patient needing '
-                + component.lower() + ' can safely receive from:</h3>'
-                + '<div style="margin:.5rem 0 .1rem 0">' + badges + '</div>'
-                + '<p class="small" style="margin-top:.6rem">'
-                + rules.rule_in_words(component) + '</p></div>',
-                unsafe_allow_html=True)
-
-    left, right = st.columns([1.1, 1])
-
+    # ---- left, underneath: the blood groups that are safe ------------
     with left:
+        badges = "".join([blood_group_label(group) for group in safe_groups])
+        st.markdown('<div class="card"><h3>A ' + patient_group + ' patient needing '
+                    + component.lower() + ' can safely receive from:</h3>'
+                    + '<div style="margin:.5rem 0 .1rem 0">' + badges + '</div>'
+                    + '<p class="small" style="margin-top:.6rem">'
+                    + rules.rule_in_words(component) + '</p></div>',
+                    unsafe_allow_html=True)
+
+    # ---- right: the bags on the shelf, and issuing one ---------------
+    with right:
+        if len(matching) == 0:
+            with st.container(border=True):
+                panel_title("Nothing on the shelf",
+                            "No compatible " + component.lower() + " for a "
+                            + patient_group + " patient")
+                st.warning("There are no compatible bags in stock. The donors "
+                           "who could be called in are listed below.")
+        else:
+            with st.container(border=True):
+                panel_title("Matching bags on the shelf",
+                            str(len(matching)) + " compatible - exact blood group "
+                            "first, then the ones that expire soonest")
+
+                shown = tables.label_column(
+                    matching, "exact_match", "Match",
+                    lambda flag: "exact" if flag == 1 else "compatible")
+
+                shown = shown.rename(columns={"unit_code": "Bag",
+                                              "blood_group": "Group",
+                                              "days_to_expiry": "Days",
+                                              "storage_location": "Location"})
+
+                show_table(ui.table(shown,
+                                    columns=["Bag", "Group", "Match", "Days",
+                                             "Location"],
+                                    group_columns=["Group"],
+                                    badge_columns=["Match"], height=232))
+
+            with st.container(border=True):
+                panel_title("Issue a bag",
+                            "The database checks it again before it is handed over")
+
+                if request_id is None:
+                    st.info("Pick an open request on the left to issue a bag.")
+                else:
+                    bag_choices = {bag_menu_label(row): int(row["unit_id"])
+                                   for row in tables.as_rows(matching)}
+
+                    chosen_bag = st.selectbox("Bag to issue", list(bag_choices))
+
+                    column1, column2 = st.columns([2, 1])
+                    staff_name = column1.text_input("Issued by",
+                                                    value="Blood Bank Desk")
+                    with column2:
+                        st.write("")
+                        st.write("")
+                        issue_now = st.button("Issue this bag", type="primary",
+                                              width="stretch")
+
+                    if issue_now:
+                        try:
+                            bank.issue_unit(request_id, bag_choices[chosen_bag],
+                                            staff_name)
+                            st.toast("Bag issued for request #" + str(request_id))
+                            st.rerun()
+                        except DatabaseError as error:
+                            st.error(str(error))
+
+    # ---- underneath: the rule itself, and who to call ----------------
+    section("Why those groups are safe")
+
+    grid_column, donors_column = st.columns([1.15, 1])
+
+    with grid_column:
         with st.container(border=True):
             panel_title("The safety grid",
                         component + " - the red box is this patient's row, "
                         "and a tick means safe")
             grid = rules.compatibility_grid(component)
-            st.plotly_chart(charts.compatibility_chart(grid, component, patient_group),
-                            width="stretch")
+            chart(charts.compatibility_chart(grid, component, patient_group))
 
-    with right:
-        matching = bank.find_matching_units(patient_group, component)
-
-        if len(matching) == 0:
-            with st.container(border=True):
-                panel_title("Nothing on the shelf",
-                            "No compatible " + component.lower() + " for "
-                            + patient_group)
-                st.warning("There are no compatible bags in stock.")
-                st.markdown("**Donors we could phone instead:**")
-                possible_donors = bank.eligible_donors_of_group(patient_group)
-                if len(possible_donors) == 0:
-                    st.caption("No eligible donors of this group are registered.")
-                else:
-                    st.dataframe(possible_donors, width="stretch", hide_index=True)
-            return
-
+    with donors_column:
         with st.container(border=True):
-            panel_title("Matching bags on the shelf",
-                        str(len(matching)) + " compatible - exact blood group first, "
-                        "then the ones that expire soonest")
+            panel_title("Donors we could call in",
+                        "Registered " + patient_group + " donors who are eligible "
+                        "today")
 
-            shown = tables.label_column(
-                matching, "exact_match", "Match",
-                lambda flag: "exact" if flag == 1 else "compatible")
-
-            shown = shown.rename(columns={"unit_code": "Unit code",
-                                          "blood_group": "Group",
-                                          "volume_ml": "ml", "expires_on": "Expires",
-                                          "days_to_expiry": "Days left",
-                                          "storage_location": "Location",
-                                          "donor_name": "Donor"})
-
-            st.dataframe(
-                shown[["Unit code", "Group", "Match", "ml", "Expires",
-                       "Days left", "Location", "Donor"]],
-                width="stretch", hide_index=True, height=290,
-                column_config={
-                    "Unit code": st.column_config.TextColumn(width="small"),
-                    "Group": st.column_config.TextColumn(width="small"),
-                    "Match": st.column_config.TextColumn(width="small"),
-                    "ml": st.column_config.NumberColumn(format="%d", width="small"),
-                    "Days left": st.column_config.NumberColumn(width="small"),
-                })
-
-        if request_id is None:
-            st.info("Pick an open request above if you want to issue a bag.")
-            return
-
-        with st.container(border=True):
-            panel_title("Issue a bag",
-                        "The database checks it again before it is handed over")
-
-            bag_choices = {bag_menu_label(row): int(row["unit_id"])
-                           for row in tables.as_rows(matching)}
-
-            chosen_bag = st.selectbox("Bag to issue", list(bag_choices))
-
-            column1, column2 = st.columns([2, 1])
-            staff_name = column1.text_input("Issued by", value="Blood Bank Desk")
-            with column2:
-                st.write("")
-                st.write("")
-                issue_now = st.button("Issue this bag", type="primary",
-                                      width="stretch")
-
-            if issue_now:
-                try:
-                    bank.issue_unit(request_id, bag_choices[chosen_bag], staff_name)
-                    st.toast("Bag issued for request #" + str(request_id))
-                    st.rerun()
-                except DatabaseError as error:
-                    st.error(str(error))
+            possible_donors = bank.eligible_donors_of_group(patient_group)
+            if len(possible_donors) == 0:
+                st.caption("No eligible " + patient_group + " donors are on the "
+                           "register right now.")
+            else:
+                listed = possible_donors.rename(
+                    columns={"full_name": "Name", "blood_group": "Group",
+                             "phone": "Phone", "city": "City",
+                             "total_donations": "Donations"})
+                show_table(ui.table(listed,
+                                    columns=["Name", "Group", "Phone", "City",
+                                             "Donations"],
+                                    group_columns=["Group"], height=300))
 
 
 # =====================================================================
@@ -454,10 +480,7 @@ def requests_page():
     if len(queue) == 0:
         st.success("Nothing is pending - every request has been dealt with.")
     else:
-        shown = tables.label_column(queue, "urgency", "Urgency",
-                                    lambda value: URGENCY_ICONS[value] + " " + value)
-
-        shown = shown.rename(columns={"request_id": "Req #", "patient_name": "Patient",
+        shown = queue.rename(columns={"urgency": "Urgency", "request_id": "Req #", "patient_name": "Patient",
                                       "blood_group": "Group", "ward": "Ward",
                                       "component": "Component",
                                       "units_required": "Needed",
@@ -471,22 +494,15 @@ def requests_page():
         with st.container(border=True):
             panel_title("Waiting for blood",
                         "Emergencies first, then the oldest request")
-            st.dataframe(
-                shown[["Req #", "Patient", "Group", "Ward", "Component", "Needed",
-                       "Issued", "Still needed", "Urgency", "Required by",
-                       "Waiting (h)", "Doctor", "Status"]],
-                width="stretch", hide_index=True, height=330,
-                column_config={
-                    "Req #": st.column_config.NumberColumn(width="small"),
-                    "Group": st.column_config.TextColumn(width="small"),
-                    "Needed": st.column_config.NumberColumn(width="small"),
-                    "Issued": st.column_config.ProgressColumn(
-                        format="%d", min_value=0,
-                        max_value=int(shown["Needed"].max()), width="small"),
-                    "Still needed": st.column_config.NumberColumn(width="small"),
-                    "Waiting (h)": st.column_config.NumberColumn(format="%d h",
-                                                                 width="small"),
-                })
+            show_table(ui.table(shown,
+                                columns=["Req #", "Patient", "Group", "Ward",
+                                         "Component", "Needed", "Issued",
+                                         "Still needed", "Urgency", "Required by",
+                                         "Waiting (h)", "Doctor", "Status"],
+                                group_columns=["Group"],
+                                badge_columns=["Urgency", "Status"],
+                                bar_columns={"Issued": int(shown["Needed"].max())},
+                                height=340))
 
     section("Add something new")
 
@@ -557,7 +573,15 @@ def requests_page():
         if len(history) == 0:
             st.info("There are no requests yet.")
         else:
-            st.dataframe(history, width="stretch", hide_index=True, height=400)
+            history = history.rename(columns={
+                "request_id": "Req #", "patient_name": "Patient",
+                "blood_group": "Group", "ward": "Ward", "component": "Component",
+                "units_required": "Needed", "units_issued": "Issued",
+                "urgency": "Urgency", "requested_on": "Requested",
+                "required_by": "Required by", "requesting_doctor": "Doctor",
+                "status": "Status"})
+            show_table(ui.table(history, group_columns=["Group"],
+                                badge_columns=["Urgency", "Status"], height=400))
 
 
 # =====================================================================
@@ -584,9 +608,9 @@ def donors_page():
         st.info("No donors match that search.")
     else:
         # two new columns, each made by running a small function on an
-        # existing column
+        # existing column. ui.table then draws them as coloured pills.
         shown = tables.label_column(donors, "eligible_now", "Eligible",
-                                    lambda flag: "🟢 Yes" if flag == 1 else "⚪ Not yet")
+                                    lambda flag: "Yes" if flag == 1 else "Not yet")
         shown = tables.label_column(shown, "is_active", "Active",
                                     lambda flag: "Yes" if flag == 1 else "No")
 
@@ -600,17 +624,12 @@ def donors_page():
             panel_title("The register",
                         str(len(donors)) + " donor(s), "
                         + str(int(donors["eligible_now"].sum())) + " eligible today")
-            st.dataframe(
-                shown[["ID", "Name", "Group", "Gender", "Age", "City", "Phone",
-                       "Last donation", "Donations", "Eligible", "Active"]],
-                width="stretch", hide_index=True, height=350,
-                column_config={
-                    "ID": st.column_config.NumberColumn(width="small"),
-                    "Group": st.column_config.TextColumn(width="small"),
-                    "Age": st.column_config.NumberColumn(width="small"),
-                    "Donations": st.column_config.NumberColumn(width="small"),
-                    "Active": st.column_config.TextColumn(width="small"),
-                })
+            show_table(ui.table(shown,
+                                columns=["ID", "Name", "Group", "Gender", "Age",
+                                         "City", "Phone", "Last donation",
+                                         "Donations", "Eligible", "Active"],
+                                group_columns=["Group"],
+                                badge_columns=["Eligible", "Active"], height=370))
 
     section("Add something new")
 
@@ -709,18 +728,18 @@ def donors_page():
             with left:
                 with st.container(border=True):
                     panel_title("Most donations", "Our most regular donors")
-                    st.plotly_chart(charts.sideways_bar_chart(leaders, "full_name",
-                                                              "donations", height=320),
-                                    width="stretch")
+                    chart(charts.sideways_bar_chart(leaders, "full_name",
+                                                              "donations", height=320))
             with right:
                 shown = leaders.rename(columns={"full_name": "Name",
                                                 "blood_group": "Group",
                                                 "city": "City",
                                                 "donations": "Donations",
                                                 "last_donation": "Last donation"})
-                st.dataframe(shown[["Name", "Group", "City", "Donations",
-                                    "Last donation"]],
-                             width="stretch", hide_index=True, height=340)
+                show_table(ui.table(shown,
+                                    columns=["Name", "Group", "City", "Donations",
+                                             "Last donation"],
+                                    group_columns=["Group"], height=340))
 
 
 # =====================================================================
@@ -762,14 +781,12 @@ def analytics_page():
             if len(monthly) == 0:
                 st.info("No donations have been recorded.")
             else:
-                st.plotly_chart(charts.monthly_donations_chart(monthly),
-                                width="stretch")
+                chart(charts.monthly_donations_chart(monthly))
     with right:
         with st.container(border=True):
             panel_title("Supply against demand",
                         "Bags in stock next to bags asked for in 90 days")
-            st.plotly_chart(charts.supply_demand_chart(bank.supply_vs_demand()),
-                            width="stretch")
+            chart(charts.supply_demand_chart(bank.supply_vs_demand()))
 
     section("Where the blood comes from and goes")
 
@@ -778,9 +795,7 @@ def analytics_page():
         with st.container(border=True):
             panel_title("Who our donors are",
                         "A gap here shows which groups we should recruit more of")
-            st.plotly_chart(
-                charts.donors_vs_population_chart(bank.donor_group_spread()),
-                width="stretch")
+            chart(charts.donors_vs_population_chart(bank.donor_group_spread()))
     with right:
         with st.container(border=True):
             panel_title("Demand by ward", "Which departments use the most blood")
@@ -788,10 +803,9 @@ def analytics_page():
             if len(wards) == 0:
                 st.info("No requests have been recorded.")
             else:
-                st.plotly_chart(charts.sideways_bar_chart(wards, "ward",
+                chart(charts.sideways_bar_chart(wards, "ward",
                                                           "units_requested",
-                                                          height=320),
-                                width="stretch")
+                                                          height=320))
 
     # this row is uneven, so the wastage table has room for its columns
     left, right = st.columns([1.3, 1])
@@ -815,18 +829,10 @@ def analytics_page():
                                           "shelf_life_days": "Keeps",
                                           "total_units": "Bags",
                                           "wasted": "Wasted"})
-            st.dataframe(
-                shown[["Component", "Keeps", "Wasted", "Wastage %"]],
-                width="stretch", hide_index=True,
-                column_config={
-                    "Keeps": st.column_config.NumberColumn(
-                        format="%d days", width="small",
-                        help="How long one bag of this component lasts"),
-                    "Wasted": st.column_config.NumberColumn(
-                        width="small", help="Bags that expired or were thrown away"),
-                    "Wastage %": st.column_config.ProgressColumn(
-                        format="%.1f%%", min_value=0, max_value=100),
-                })
+            show_table(ui.table(shown,
+                                columns=["Component", "Keeps", "Wasted",
+                                         "Wastage %"],
+                                bar_columns={"Wastage %": 100}))
     with right:
         with st.container(border=True):
             panel_title("Donors by city", "Where our donors live")
@@ -834,18 +840,16 @@ def analytics_page():
             if len(cities) == 0:
                 st.info("No donors are registered.")
             else:
-                st.plotly_chart(charts.sideways_bar_chart(cities, "city", "donors",
-                                                          height=300),
-                                width="stretch")
+                chart(charts.sideways_bar_chart(cities, "city", "donors",
+                                                          height=300))
 
     left, right = st.columns(2)
     with left:
         with st.container(border=True):
             panel_title("Donor age groups", "The age spread of the register")
-            st.plotly_chart(charts.sideways_bar_chart(bank.donor_age_bands(),
+            chart(charts.sideways_bar_chart(bank.donor_age_bands(),
                                                       "age_band", "donors",
-                                                      height=270),
-                            width="stretch")
+                                                      height=270))
     with right:
         with st.container(border=True):
             panel_title("Requests by urgency",
@@ -854,18 +858,12 @@ def analytics_page():
             if len(urgency) == 0:
                 st.info("No requests have been recorded.")
             else:
-                shown = tables.label_column(
-                    urgency, "urgency", "urgency",
-                    lambda value: URGENCY_ICONS[value] + " " + value)
-                shown = shown.rename(columns={"urgency": "Urgency",
-                                              "requests": "Requests",
-                                              "fulfilled": "Fulfilled"})
-                st.dataframe(shown, width="stretch", hide_index=True,
-                             column_config={
-                                 "Fulfilled": st.column_config.ProgressColumn(
-                                     format="%d", min_value=0,
-                                     max_value=int(shown["Requests"].max())),
-                             })
+                shown = urgency.rename(columns={"urgency": "Urgency",
+                                                "requests": "Requests",
+                                                "fulfilled": "Fulfilled"})
+                show_table(ui.table(
+                    shown, columns=["Urgency", "Requests", "Fulfilled"],
+                    bar_columns={"Fulfilled": int(shown["Requests"].max())}))
 
 
 # =====================================================================
@@ -947,7 +945,7 @@ def how_it_works_idea():
         with st.container(border=True):
             panel_title("Where each page fits",
                         "The seven pages follow the same journey")
-            st.dataframe(pd.DataFrame([
+            show_table(ui.rows_table([
                 {"Page": "Overview", "Answers": "How are we doing today?"},
                 {"Page": "Inventory", "Answers": "What is on the shelves?"},
                 {"Page": "Compatibility & Matching",
@@ -955,7 +953,7 @@ def how_it_works_idea():
                 {"Page": "Requests", "Answers": "Who is waiting?"},
                 {"Page": "Donors", "Answers": "Who can we call in?"},
                 {"Page": "Analytics", "Answers": "Are we keeping up?"},
-            ]), width="stretch", hide_index=True, height=250)
+            ]))
 
 
 def how_it_works_rules():
@@ -980,7 +978,7 @@ def how_it_works_rules():
         with st.container(border=True):
             panel_title("The other three components",
                         "The same idea, applied differently")
-            st.dataframe(pd.DataFrame([
+            show_table(ui.rows_table([
                 {"Component": "Red Cells",
                  "The rule": "donor antigens must all be on the patient"},
                 {"Component": "Platelets",
@@ -989,7 +987,7 @@ def how_it_works_rules():
                  "The rule": "the other way round, and Rh is ignored"},
                 {"Component": "Whole Blood",
                  "The rule": "must be an exact blood group match"},
-            ]), width="stretch", hide_index=True)
+            ]))
             st.caption("Plasma flips because it carries the antibodies instead of the "
                        "antigens, so AB is the universal plasma donor.")
 
@@ -1008,14 +1006,8 @@ def how_it_works_rules():
                         "Donates to": len(rules.patients_for(group, "Red Cells"))}
 
             antigen_rows = [antigen_row(group) for group in rules.BLOOD_GROUPS]
-            st.dataframe(pd.DataFrame(antigen_rows), width="stretch",
-                         hide_index=True, height=330,
-                         column_config={
-                             "Group": st.column_config.TextColumn(width="small"),
-                             "Receives from": st.column_config.NumberColumn(
-                                 width="small"),
-                             "Donates to": st.column_config.NumberColumn(width="small"),
-                         })
+            show_table(ui.rows_table(antigen_rows, group_columns=["Group"],
+                                     height=330))
 
         with st.container(border=True):
             panel_title("Where the rules live",
@@ -1039,25 +1031,19 @@ def how_it_works_rules():
                                                "shelf_life_days": "Keeps",
                                                "volume_ml": "ml",
                                                "description": "What it is used for"})
-            st.dataframe(shown, width="stretch", hide_index=True,
-                         column_config={
-                             "Keeps": st.column_config.NumberColumn(format="%d days",
-                                                                    width="small"),
-                             "ml": st.column_config.NumberColumn(format="%d ml",
-                                                                 width="small"),
-                         })
+            show_table(ui.table(shown))
 
     with right:
         with st.container(border=True):
             panel_title("Who is allowed to donate",
                         "Checked by the Donor class and by the view v_donor_status")
-            st.dataframe(pd.DataFrame([
+            show_table(ui.rows_table([
                 {"Check": "Age", "Rule": "18 to 65 years old"},
                 {"Check": "Weight", "Rule": "at least 45 kg"},
                 {"Check": "Haemoglobin", "Rule": "at least 12.5 g/dL"},
                 {"Check": "Gap since last donation", "Rule": "at least 90 days"},
                 {"Check": "Status", "Rule": "marked active on the register"},
-            ]), width="stretch", hide_index=True)
+            ]))
 
 
 def how_it_works_database(counts):
@@ -1073,10 +1059,7 @@ def how_it_works_database(counts):
     with left:
         with st.container(border=True):
             panel_title("What is in each table", "Row counts are live from the file")
-            st.dataframe(counts, width="stretch", hide_index=True, height=350,
-                         column_config={
-                             "Rows": st.column_config.NumberColumn(width="small"),
-                         })
+            show_table(ui.table(counts, height=350))
 
     with right:
         with st.container(border=True):
@@ -1098,7 +1081,7 @@ def how_it_works_database(counts):
         panel_title("What the database refuses to do",
                     "These rules are in the database, so a bug in the Python cannot "
                     "get around them")
-        st.dataframe(pd.DataFrame([
+        show_table(ui.rows_table([
             {"Rule": "A bag can only ever be issued once",
              "Enforced by": "UNIQUE key on issued_units.unit_id",
              "Why it matters": "Two wards can never be given the same bag by "
@@ -1119,7 +1102,7 @@ def how_it_works_database(counts):
              "Enforced by": "trigger trg_after_unit_issued",
              "Why it matters": "The bag becomes Issued and the request becomes "
                                "Fulfilled on its own."},
-        ]), width="stretch", hide_index=True)
+        ]))
 
     st.markdown('<div class="note-box"><b>Try it in the demo:</b> on the '
                 '<i>Compatibility &amp; Matching</i> page, issue a bag for a request '
@@ -1148,7 +1131,7 @@ def how_it_works_code():
     with left:
         with st.container(border=True):
             panel_title("The functional programming ideas used")
-            st.dataframe(pd.DataFrame([
+            show_table(ui.rows_table([
                 {"Idea": "Pure functions", "Where": "rules.py",
                  "What it means": "same input always gives the same answer, and "
                                   "nothing outside is changed"},
@@ -1171,13 +1154,13 @@ def how_it_works_code():
                 {"Idea": "Nothing is modified", "Where": "tables.py",
                  "What it means": "every helper makes a copy, so a table is never "
                                   "changed behind your back"},
-            ]), width="stretch", hide_index=True, height=300)
+            ], height=300))
 
     with right:
         with st.container(border=True):
             panel_title("The object oriented ideas used",
                         "All of them are in models.py")
-            st.dataframe(pd.DataFrame([
+            show_table(ui.rows_table([
                 {"Idea": "Class", "Where": "Person",
                  "What it means": "one place that describes what a person is"},
                 {"Idea": "Inheritance", "Where": "Donor(Person), Patient(Person)",
@@ -1191,14 +1174,14 @@ def how_it_works_code():
                 {"Idea": "Encapsulation", "Where": "donor.is_eligible()",
                  "What it means": "the object holds its own data and answers "
                                   "questions about itself"},
-            ]), width="stretch", hide_index=True, height=300)
+            ], height=300))
             st.caption("Registering a donor makes a Donor object and asks the object "
                        "itself whether that person is allowed to donate.")
 
     with st.container(border=True):
         panel_title("One job per file", "Built with Python, Streamlit, plotly and "
                                         "SQLite")
-        st.dataframe(pd.DataFrame([
+        show_table(ui.rows_table([
             {"File": "app.py", "Style": "functions",
              "What it does": "the 7 pages you are clicking through"},
             {"File": "blood_bank/rules.py", "Style": "functions",
@@ -1223,39 +1206,60 @@ def how_it_works_code():
              "What it does": "the 10 views and the 4 triggers"},
             {"File": "setup_database.py", "Style": "functions",
              "What it does": "builds the database and makes the sample data"},
-        ]), width="stretch", hide_index=True, height=460)
+        ], height=460))
 
 
 # =====================================================================
 #  THE MENU AND THE MAIN PROGRAM
 # =====================================================================
-PAGES = {
-    "📊  Overview": overview_page,
-    "🧊  Inventory": inventory_page,
-    "🔎  Compatibility & Matching": matching_page,
-    "📋  Requests": requests_page,
-    "🙋  Donors": donors_page,
-    "📈  Analytics": analytics_page,
-    "📖  How it works": how_it_works_page,
-}
+# Each page has a short name for the address bar, the label shown in the
+# menu, and the function that draws it. Because the short name goes into
+# the address bar, a page can be linked to directly:
+#     http://localhost:8501/?page=inventory
+PAGES = [
+    ("overview", "📊  Overview", overview_page),
+    ("inventory", "🧊  Inventory", inventory_page),
+    ("matching", "🔎  Compatibility & Matching", matching_page),
+    ("requests", "📋  Requests", requests_page),
+    ("donors", "🙋  Donors", donors_page),
+    ("analytics", "📈  Analytics", analytics_page),
+    ("how-it-works", "📖  How it works", how_it_works_page),
+]
+
+PAGE_NAMES = [short_name for short_name, label, function in PAGES]
+PAGE_LABELS = [label for short_name, label, function in PAGES]
+
+
+def page_from_address():
+    """Which page the address bar is asking for, as a position in PAGES."""
+    asked_for = st.query_params.get("page", PAGE_NAMES[0])
+    if asked_for in PAGE_NAMES:
+        return PAGE_NAMES.index(asked_for)
+    return 0
 
 
 def main():
+    starting_page = page_from_address()
+
     # The menu down the left hand side
     with st.sidebar:
-        st.markdown('<div class="sidebar-logo"><span class="mark">🩸</span>'
-                    '<span class="name">Blood Bank</span></div>',
-                    unsafe_allow_html=True)
-        st.markdown('<div class="sidebar-note">Donor compatibility '
-                    '&amp; inventory system</div>', unsafe_allow_html=True)
+        st.markdown('<div class="brand">'
+                    '<div class="mark">🩸</div>'
+                    '<div><div class="name">Blood Bank</div>'
+                    '<div class="sub">Donor compatibility system</div></div>'
+                    '</div>', unsafe_allow_html=True)
+
+        st.markdown('<div class="menu-label">Menu</div>', unsafe_allow_html=True)
+        chosen = st.radio("Go to", PAGE_LABELS, index=starting_page,
+                          label_visibility="collapsed")
+
         st.write("")
-
-        chosen_page = st.radio("Go to", list(PAGES), label_visibility="collapsed")
-
-        st.divider()
-        if st.button("Refresh", width="stretch"):
+        if st.button("Refresh"):
             st.rerun()
-        st.markdown('<div class="sidebar-note">SQLite &middot; blood_bank.db<br>'
+
+        st.markdown('<div class="db-card">'
+                    '<div class="live"><span class="dot"></span>Connected</div>'
+                    'SQLite &middot; blood_bank.db<br>'
                     + datetime.datetime.now().strftime("%d %b %Y, %H:%M")
                     + '</div>', unsafe_allow_html=True)
 
@@ -1284,8 +1288,14 @@ def main():
 
         st.rerun()
 
+    # Keep the address bar in step with the menu, so the page can be
+    # bookmarked or shared
+    position = PAGE_LABELS.index(chosen)
+    if st.query_params.get("page") != PAGE_NAMES[position]:
+        st.query_params["page"] = PAGE_NAMES[position]
+
     # Look up the function for the chosen page, and run it
-    page_function = PAGES[chosen_page]
+    page_function = PAGES[position][2]
     try:
         page_function()
     except DatabaseError as error:

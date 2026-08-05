@@ -11,7 +11,7 @@ and the two diagrams are built by calling them in a loop.
 
 from . import colours
 
-FONT = colours.FONT
+FONT = colours.SVG_FONT
 
 
 def draw_box(x, y, width, height, title, lines, colour):
